@@ -97,4 +97,26 @@ public class ApplicationTest
         
         Assert.Equal(3180, clan.WowsLadder.PublicRating);
     }
+
+    [Fact]
+    public async Task MockLeaderboardTest()
+    {
+        var args = Environment.GetCommandLineArgs();
+        Config.Initialize();
+        
+        var builder = new ApplicationBuilder(args);
+        builder.SetDatabase(new MockDatabaseService(new MemoryStream()));
+        builder.SetApiService(new MockApiService());
+        var host = builder.Build();
+        
+        var database = host.Services.GetRequiredService<LiteDatabase>();
+        Repository.Initialize(database);
+
+        host.RunAsync();
+        
+        await Task.Delay(TimeSpan.FromSeconds(5));
+        Repository.HurricaneLeaderboard.Delete(500256050);
+        await UpdateLeaderboardTask.RunAsync();
+        await Task.Delay(TimeSpan.FromSeconds(5));
+    }
 }

@@ -15,11 +15,12 @@ public class MockApiService : ApiService
                 {
                     Content = new StringContent(GetJsonString("ClanView"))
                 },
-                "https://clans.worldofwarships.eu/api/ladder/structure/?clan_id=500256050&realm=eu" or
-                    "https://clans.worldofwarships.eu/api/ladder/structure/?clan_id=500256050&realm=global" => new HttpResponseMessage(HttpStatusCode.OK)
-                    {
-                        Content = new StringContent(GetJsonString("LadderStructure"))
-                    },
+                "https://clans.worldofwarships.eu/api/ladder/structure/?clan_id=500256050&realm=eu" or 
+                "https://clans.worldofwarships.eu/api/ladder/structure/?clan_id=500256050&realm=global" or 
+                "https://clans.worldofwarships.eu/api/ladder/structure/?league=0&division=1&realm=eu" => new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(GetJsonString("LadderStructure"))
+                },
                 var s when s.Contains("https://api.worldofwarships.eu/wows/clans/season/") => new HttpResponseMessage(HttpStatusCode.OK)
                 {
                     Content = new StringContent(GetJsonString("ClanBattleSeasons"))

@@ -1,7 +1,6 @@
 ﻿using Arona.Models.Api.Clans;
 using Arona.Models.DB;
 using Arona.Services.Message;
-using Arona.Utility;
 using Microsoft.Extensions.Hosting;
 using NetCord.Rest;
 
@@ -63,6 +62,8 @@ public class UpdateLeaderboardTask : BackgroundService, IBackgroundTask
         {
             Repository.HurricaneLeaderboard.DeleteAll();
             Repository.HurricaneLeaderboard.InsertBulk(newLeaderboard);
+            
+            SingletonInstance._isRunning = false;
             return;
         }
         

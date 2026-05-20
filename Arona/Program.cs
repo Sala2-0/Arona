@@ -31,6 +31,10 @@ internal class Program
         var database = host.Services.GetRequiredService<LiteDatabase>();
         var emojiService = host.Services.GetRequiredService<EmojiService>();
         await emojiService.InitializeAsync();
+
+        // Filter out and delete so-called "corrupted documents"
+        //      where their _id can't be converted to string due to it being a classic LiteDB object ID
+        database.GetCollection("guilds").DeleteMany(x => !x["_id"].IsString);
         
         Repository.Initialize(database);
         

@@ -10,7 +10,7 @@ namespace Arona.Commands;
 public class MinimapRenderer : ApplicationCommandModule<ApplicationCommandContext>
 {
     [SlashCommand("render", "Render a WoWs replay file into a minimap video")]
-    public async Task RenderAsync(Attachment replayFile)
+    public async Task RenderAsync(Attachment replayFile, string outputName = "replay")
     {
         var fileExtension = replayFile.FileName.Split('.').Last();
         if (fileExtension != "wowsreplay")
@@ -24,24 +24,71 @@ public class MinimapRenderer : ApplicationCommandModule<ApplicationCommandContex
         var tempFile = Path.Combine(tempDir, $"{Guid.NewGuid()}.wowsreplay");
         
         await File.WriteAllBytesAsync(tempFile, await GetReplayByteData(replayFile.Url));
-        await using var outputFileStream = await RenderAsync(deferredMessage, tempFile);
+        var renderTask = RenderAsync(tempFile);
 
-        if (outputFileStream == null)
+        var timer = Stopwatch.StartNew();
+        while (!renderTask.IsCompleted)
         {
-            return;
+            await deferredMessage.EditAsync(new MessageProperties()
+                .WithContent($"**Rendering...** ({Math.Round(timer.Elapsed.TotalSeconds, 1)} s)"));
+            
+            await Task.WhenAny(renderTask, Task.Delay(500));
         }
         
-        await deferredMessage.EditAsync(new MessageProperties()
-            .WithAttachments([new AttachmentProperties("Replay.mp4", outputFileStream)]));
+        using var renderResult = await renderTask;
+        switch (renderResult.Code)
+        {
+            case ResultCode.Success:
+                await deferredMessage.EditAsync(new MessageProperties()
+                    .WithContent($"**Done!** :white_check_mark:\n" +
+                                 $"Time elapsed: {Math.Round(timer.Elapsed.TotalSeconds, 1)} s")
+                    .WithAttachments([new AttachmentProperties($"{outputName}.mp4", renderResult.File!)]));
+                break;
+            case ResultCode.Error:
+                await deferredMessage.EditAsync(new MessageProperties()
+                    .WithContent($"**Error** :x:\n{renderResult.Message}"));
+                break;
+            case ResultCode.ReplayTooLarge:
+                await deferredMessage.EditAsync(new MessageProperties()
+                    .WithContent(":x: Unfortunately the minimap render file size is too large so I cannot send >.>\n" +
+                                 "Perhaps try again later?"));
+                break;
+            default:
+                await deferredMessage.EditAsync(new MessageProperties()
+                    .WithContent($"**Error** :x:\nUnknown enum value"));
+                break;
+        }
         
+        // For now, the file that actually appeared in directory will still be called Replay.mp4
         if (File.Exists(Path.Combine(AppContext.BaseDirectory, "Replay.mp4")))
         {
             File.Delete(Path.Combine(AppContext.BaseDirectory, "Replay.mp4"));
         }
     }
-
-    private static async Task<FileStream?> RenderAsync(DeferredMessage deferredMessage, string filePath)
+    
+    private enum ResultCode
     {
+        Success, 
+        Error,
+        ReplayTooLarge
+    }
+
+    private struct RenderResult : IDisposable
+    {
+        public ResultCode Code { get; set; }
+        public FileStream? File { get; set; }
+        public string? Message { get; set; }
+
+        public void Dispose()
+        {
+            File?.Dispose();
+        }
+    }
+
+    private static async Task<RenderResult> RenderAsync(string filePath)
+    {
+        var result = new RenderResult { File = null };
+        
         try
         {
             var gameVersionsPath = Debugger.IsAttached
@@ -57,65 +104,48 @@ public class MinimapRenderer : ApplicationCommandModule<ApplicationCommandContex
                 UseShellExecute = false,
             };
             
-            using var process = new Process { StartInfo = psi };
+            using var process = new Process();
+            process.StartInfo = psi;
             process.Start();
-            
-            var timer = new Stopwatch();
-            _ = Task.Run(async () =>
-            {
-                timer.Start();
-                
-                while (!process.HasExited)
-                {
-                    await deferredMessage.EditAsync(new MessageProperties()
-                        .WithContent($"**Rendering...** ({Math.Round(timer.Elapsed.TotalSeconds, 1)} s)"));
-                    
-                    await Task.Delay(500);
-                }
-            });
             await process.WaitForExitAsync();
 
             if (!File.Exists(Path.Combine(AppContext.BaseDirectory, "Replay.mp4")))
             {
+                result.Code = ResultCode.Error;
+                
                 var errorOutput = await process.StandardError.ReadToEndAsync();
                 const string pattern = "\"([^\"]*)\"";
                 
                 var match = Regex.Match(errorOutput, pattern);
 
-                if (match.Success)
+                result.Message = match.Success
+                    ? match.Groups[1].Value
+                    : "Internal Error";
+            }
+            else
+            {
+                await Task.Delay(500);
+            
+                var outFile = new FileStream(Path.Combine(AppContext.BaseDirectory, "Replay.mp4"), FileMode.Open);
+                if (outFile.Length > 25 * 1024 * 1024)
                 {
-                    var extracted = match.Groups[1].Value;
-                    await deferredMessage.EditAsync(new MessageProperties()
-                        .WithContent($"**Error** :x:\n{extracted}"));
+                    result.Code = ResultCode.ReplayTooLarge;
                 }
                 else
                 {
-                    await deferredMessage.EditAsync(new MessageProperties()
-                        .WithContent("**Error** :x:\nInternal Error"));
+                    result.Code = ResultCode.Success;
+                    result.File = outFile;
                 }
-
-                return null;
-            }
-
-            await Task.Delay(500);
-            
-            var outFile = new FileStream(Path.Combine(AppContext.BaseDirectory, "Replay.mp4"), FileMode.Open);
-            if (outFile.Length > 25 * 1024 * 1024)
-            {
-                await deferredMessage.EditAsync(new MessageProperties()
-                    .WithContent(":x: Unfortunately the minimap render file size is too large so I cannot send >.>\n" +
-                                 "Perhaps try again later?"));
-                return null;
             }
             
-            await deferredMessage.EditAsync(new MessageProperties()
-                .WithContent("**Done!** :white_check_mark:\n" +
-                             $"Time elapsed: {Math.Round(timer.Elapsed.TotalSeconds, 1)} s"));
-            return outFile;
+            return result;
         }
         catch (Exception e)
         {
             Console.WriteLine(e);
+            
+            result.Code = ResultCode.Error;
+            result.Message = e.Message;
         }
         finally
         {
@@ -125,7 +155,7 @@ public class MinimapRenderer : ApplicationCommandModule<ApplicationCommandContex
             }
         }
         
-        return null;
+        return result;
     }
 
     private static async Task<byte[]> GetReplayByteData(string replayUrl)

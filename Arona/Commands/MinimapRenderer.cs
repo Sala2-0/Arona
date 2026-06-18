@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics;
 using System.Text.RegularExpressions;
+using Arona.Services;
 using Arona.Services.Message;
 using NetCord;
 using NetCord.Rest;
@@ -7,7 +8,7 @@ using NetCord.Services.ApplicationCommands;
 
 namespace Arona.Commands;
 
-public class MinimapRenderer : ApplicationCommandModule<ApplicationCommandContext>
+public class MinimapRenderer(ErrorService errorService) : ApplicationCommandModule<ApplicationCommandContext>
 {
     [SlashCommand("render", "Render a WoWs replay file into a minimap video")]
     public async Task RenderAsync(Attachment replayFile, string outputName = "replay")
@@ -34,29 +35,38 @@ public class MinimapRenderer : ApplicationCommandModule<ApplicationCommandContex
             
             await Task.WhenAny(renderTask, Task.Delay(500));
         }
-        
-        using var renderResult = await renderTask;
-        switch (renderResult.Code)
+
+        try
         {
-            case ResultCode.Success:
-                await deferredMessage.EditAsync(new MessageProperties()
-                    .WithContent($"**Done!** :white_check_mark:\n" +
-                                 $"Time elapsed: {Math.Round(timer.Elapsed.TotalSeconds, 1)} s")
-                    .WithAttachments([new AttachmentProperties($"{outputName}.mp4", renderResult.File!)]));
-                break;
-            case ResultCode.Error:
-                await deferredMessage.EditAsync(new MessageProperties()
-                    .WithContent($"**Error** :x:\n{renderResult.Message}"));
-                break;
-            case ResultCode.ReplayTooLarge:
-                await deferredMessage.EditAsync(new MessageProperties()
-                    .WithContent(":x: Unfortunately the minimap render file size is too large so I cannot send >.>\n" +
-                                 "Perhaps try again later?"));
-                break;
-            default:
-                await deferredMessage.EditAsync(new MessageProperties()
-                    .WithContent($"**Error** :x:\nUnknown enum value"));
-                break;
+            using var renderResult = await renderTask;
+            switch (renderResult.Code)
+            {
+                case ResultCode.Success:
+                    await deferredMessage.EditAsync(new MessageProperties()
+                        .WithContent($"**Done!** :white_check_mark:\n" +
+                                     $"Time elapsed: {Math.Round(timer.Elapsed.TotalSeconds, 1)} s")
+                        .WithAttachments([new AttachmentProperties($"{outputName}.mp4", renderResult.File!)]));
+                    break;
+                case ResultCode.Error:
+                    await deferredMessage.EditAsync(new MessageProperties()
+                        .WithContent($"**Error** :x:\n{renderResult.Message}"));
+                    break;
+                case ResultCode.ReplayTooLarge:
+                    await deferredMessage.EditAsync(new MessageProperties()
+                        .WithContent(
+                            ":x: Unfortunately the minimap render file size is too large so I cannot send >.>\n" +
+                            "Perhaps try again later?"));
+                    break;
+                default:
+                    await deferredMessage.EditAsync(new MessageProperties()
+                        .WithContent($"**Error** :x:\nUnknown enum value"));
+                    break;
+            }
+        }
+        catch (Exception e)
+        {
+            await errorService.NotifyUserOfErrorAsync(interaction: Context.Interaction, ex: e, deferredMode: true);
+            await errorService.PrintErrorAsync(e);
         }
         
         // For now, the file that actually appeared in directory will still be called Replay.mp4

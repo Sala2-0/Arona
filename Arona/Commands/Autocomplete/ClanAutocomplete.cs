@@ -1,62 +1,89 @@
 ﻿using NetCord;
-using NetCord.Rest;
 using NetCord.Services.ApplicationCommands;
+using Arona.Extensions;
 using Arona.Utility;
-using Arona.Models.Api.Official;
-using Arona.Services;
+using Global.Enums;
+using Global.Extensions;
+using Global.Models.Api.ClansDomain;
+using Choice = NetCord.Rest.ApplicationCommandOptionChoiceProperties;
 
 namespace Arona.Commands.Autocomplete;
 
-internal class ClanAutocomplete(ErrorService errorService, IApiService apiService): IAutocompleteProvider<AutocompleteInteractionContext>
+public class ClanAutocomplete(HttpClient httpClient): IAutocompleteProvider<AutocompleteInteractionContext>
 {
-    public async ValueTask<IEnumerable<ApplicationCommandOptionChoiceProperties>?> GetChoicesAsync(
+    public async ValueTask<IEnumerable<Choice>?> GetChoicesAsync(
         ApplicationCommandInteractionDataOption option,
-        AutocompleteInteractionContext context)
+        AutocompleteInteractionContext context
+    )
     {
         var input = option.Value ?? string.Empty;
-        
-        string region = "eu"; // Förvalt region is EU
-        if (input.Contains(' ')) // Förväntad exempel: ASIA SALEM
-        {
-            var split = input.Split(' ');
-            region = split[0];
-            input = split[1];
-            
-            if (region is "NA" or "na")
-                region = "com";
-            
-            region = region.ToLower();
-        }
+        var (domain, search) = InputParser.ParseInput(input);
 
-        if (string.IsNullOrEmpty(input) || input.Length < 2 || !IsValidRegion(region))
+        if (search is null)
         {
-            return [
-                new ApplicationCommandOptionChoiceProperties("Ex: NTT", "500205591,eu"),
-                new ApplicationCommandOptionChoiceProperties("Ex: NA RESIN", "1000048416,com"),
-                new ApplicationCommandOptionChoiceProperties("Ex: EU SEIA", "500256050,eu")
-            ];
+            return GetExamples();
         }
 
         try
         {
-            var data = await new ClanListItemQuery(apiService.HttpClient).GetAsync(new ClanListItemRequest(region, input));
-            var clans = data.Data.Select(c => new { Tag = c.Tag, Name = c.Name, Id = c.ClanId, Region = region }).ToList();
-
-            var choices = clans
+            var data = await httpClient.GetAndParseAsync<ClanSearchAutocompleteResult>(
+                $"https://clans.worldofwarships.{domain}/api/search/autocomplete/?" +
+                $"search={search}" +
+                $"&type=clans"
+            );
+            
+            var choices = data.Results
                 .Take(8)
-                .Select(s =>
-                    new ApplicationCommandOptionChoiceProperties(
-                        $"[{s.Tag}] {s.Name} ({ClanUtils.GetHumanRegion(s.Region)})", $"{s.Id},{s.Region}"));
+                .Select(x =>
+                    new Choice($"[{x.Tag}] {x.Name} ({domain.DomainToRegion().ToRegionString()})", $"{x.Id},{domain},{x.Tag},{x.Name}")
+                );
 
             return choices;
         }
         catch (Exception ex)
         {
-            await errorService.PrintErrorAsync(ex, $"Error in {nameof(ClanAutocomplete)}");
+            Console.WriteLine(ex);
             return [];
         }
     }
+    
+    
+    private static Choice[] GetExamples() => [
+        new ("Ex: NTT", "500205591,eu"),
+        new ("Ex: NA RESIN", "1000048416,com"),
+        new ("Ex: EU SEIA", "500256050,eu")
+    ];
+    
+    public record Metadata(uint Id, Region Region);
+    
+    public class TypeReader<TContext> : SlashCommandTypeReader<TContext> where TContext : IApplicationCommandContext
+    {
+        public override ApplicationCommandOptionType Type => ApplicationCommandOptionType.String;
 
-    private static bool IsValidRegion(string region) => 
-        region is "eu" or "EU" or "asia" or "ASIA" or "com";
+        public override ValueTask<SlashCommandTypeReaderResult> ReadAsync(
+            string value,
+            TContext context,
+            SlashCommandParameter<TContext> parameter,
+            ApplicationCommandServiceConfiguration<TContext> configuration,
+            IServiceProvider? serviceProvider
+        )
+        {
+            try
+            {
+                var split = value.Split(',');
+
+                return new(
+                    SlashCommandTypeReaderResult.Success(new Metadata(
+                        Id: uint.Parse(split[0]),
+                        Region: split[1].DomainToRegion()
+                    ))
+                );
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine(e);
+                return new (SlashCommandTypeReaderResult.ParseFail(parameter.Name));
+            }
+        }
+    }
 }

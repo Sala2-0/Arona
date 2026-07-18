@@ -15,3 +15,5 @@ Arona/Properties/PublishProfiles/BuildUbuntu.pubxml.user
 *.tsbuildinfo
 *.vscode
 /Arona.Service/wwwroot
+Arona/appsettings.json
+Arona/resources/*

@@ -1,43 +1,59 @@
-﻿using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.DependencyInjection;
-using LiteDB;
-using Arona.Models.DB;
+﻿using Arona.AppSettings;
+using Arona.Commands.Autocomplete;
 using Arona.Services;
+using Arona.Services.Repositories;
+using LiteDB;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Global.Interfaces;
+using NetCord;
+using NetCord.Gateway;
+using NetCord.Hosting.Gateway;
+using NetCord.Hosting.Services;
+using NetCord.Hosting.Services.ApplicationCommands;
+using NetCord.Hosting.Services.Commands;
+using NetCord.Hosting.Services.ComponentInteractions;
+using NetCord.Services.ApplicationCommands;
+using NetCord.Services.ComponentInteractions;
 
-namespace Arona;
-
-internal class Program
-{
-    private static async Task Main(string[] args)
+var builder = Host.CreateApplicationBuilder(args);
+builder.Services
+    .AddDiscordGateway(options =>
     {
-        Config.Initialize();
+        options.Intents = GatewayIntents.GuildMessages |
+                          GatewayIntents.MessageContent |
+                          GatewayIntents.GuildUsers |
+                          GatewayIntents.Guilds;
+    })
+    .AddApplicationCommands(o =>
+    {
+        o.TypeReaders.Add(typeof(ClanAutocomplete.Metadata),
+            new ClanAutocomplete.TypeReader<ApplicationCommandContext>());
+        o.TypeReaders.Add(typeof(PlayerSearchAutocomplete.Metadata),
+            new PlayerSearchAutocomplete.TypeReader<ApplicationCommandContext>());
+    })
+    .AddCommands(options => options.Prefix = "arona?")
+    .AddComponentInteractions<ButtonInteraction, ButtonInteractionContext>()
+    .AddComponentInteractions<ModalInteraction, ModalInteractionContext>()
 
-        var builder = new ApplicationBuilder(args);
-        builder.SetDatabase();
-        builder.SetApiService();
-        var host = builder.Build();
-        
-        var apiService = host.Services.GetRequiredService<IApiService>();
-        if (args is ["--port", var portStr, ..] && short.TryParse(portStr, out var port))
-        {
-            apiService.SetServicePort(port);
-        }   
+    .AddSingleton<HttpClient>()
+    .AddSingleton<ILiteDatabase, LiteDatabase>(_ => new LiteDatabase("Filename=AronaData.db; Connection=shared"))
+    .AddSingleton<EmbedCreator>()
 
-        Console.WriteLine("Service API port set to " + apiService.ServicePort);
+    .AddTransient<MinimapRenderService>()
 
-        await Task.Delay(3000);
-        if (!await apiService.IsServiceOnline()) return;
-        
-        var database = host.Services.GetRequiredService<LiteDatabase>();
-        var emojiService = host.Services.GetRequiredService<EmojiService>();
-        await emojiService.InitializeAsync();
+    // Repositories
+    .AddTransient<IUserRepository, UserRepository>()
+    .AddTransient<IClanDataRepository, ClanDataRepository>()
 
-        // Filter out and delete so-called "corrupted documents"
-        //      where their _id can't be converted to string due to it being a classic LiteDB object ID
-        database.GetCollection("guilds").DeleteMany(x => !x["_id"].IsString);
-        
-        Repository.Initialize(database);
-        
-        await host.RunAsync();
-    }
-}
+    // In memory cache
+    .AddSingleton<InteractionDataCache>()
+
+    // App settings
+    .Configure<WargamingSettings>(builder.Configuration.GetSection("Wargaming"))
+    .Configure<MinimapRendererSettings>(builder.Configuration.GetSection("MinimapRenderer"));
+    
+var app = builder.Build();
+app.AddModules(typeof(Program).Assembly);
+
+await app.RunAsync();

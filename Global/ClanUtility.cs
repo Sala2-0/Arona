@@ -7,7 +7,7 @@ public static class ClanUtility
 {
     public static double CalculateWinRate(int battlesCount, int winsCount) => battlesCount is 0 || winsCount is 0
         ? 0
-        : Math.Floor((double)battlesCount / winsCount * 100) / 100;
+        : (double)winsCount / battlesCount;
     
     public static double CalculateSuccessFactor(int publicRating, int battlesCount, double leagueExponent)
     {

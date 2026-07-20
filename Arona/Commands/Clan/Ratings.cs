@@ -60,7 +60,7 @@ public partial class ClanCommands
                     "Rating: " + rating.DivisionRating + "\n\n" +
                     
                     "Battles: " + rating.BattlesCount + '\n' +
-                    "Win rate: " + ClanUtility.CalculateWinRate(rating.BattlesCount, rating.WinsCount) + '\n' +
+                    "Win rate: " + ClanUtility.CalculateWinRate(rating.BattlesCount, rating.WinsCount).ToPercentageString() + '\n' +
                     "S/F: " + ClanUtility.CalculateSuccessFactor(rating.PublicRating, rating.BattlesCount, rating.League.GetExponent())
                 );
                 

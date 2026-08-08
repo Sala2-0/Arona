@@ -23,20 +23,21 @@ public class MinimapRenderService : IDisposable
 
     private readonly HttpClient _httpClient;
     private readonly string _replayDataPath;
-    
-    public event EventHandler<StatusEventArgs>? StatusUpdated;
-    
-    public bool IsActive { get; }
 
     private string? _tempReplayFile;
     private string? _outputFile;
     
-    private Status RenderStatus { get; set; } = Status.Preparing;
-    private string? Player { get; set; }
-    private string Description { get; set; } = string.Empty;
-    private int? TotalFrames { get; set; }
-    private int? CurrentFrames { get; set; }
-    private FileStream? FileStream { get; set; }
+    private Encoder _encoder;
+    private Status _renderStatus = Status.Preparing;
+    private string? _player;
+    private string _description = string.Empty;
+    private int? _totalFrames;
+    private int? _currentFrames;
+    private FileStream? _fileStream;
+    
+    public event EventHandler<StatusEventArgs>? StatusUpdated;
+    
+    public bool IsActive { get; }
 
     public MinimapRenderService(HttpClient httpClient, IOptions<MinimapRendererSettings> appSettings)
     {
@@ -54,19 +55,26 @@ public class MinimapRenderService : IDisposable
         IsActive = true;
     }
 
-    public async Task Render(Attachment file, string optionalParams)
+    public async Task Render(Attachment file, Encoder encoder, string optionalParams)
     {
         var fileName = file.FileName.Split('.').First();
         _outputFile =  Path.Combine(ReplaysPath, fileName + ".mp4");
 
         _tempReplayFile = Path.Combine(ReplaysPath, $"{fileName}.wowsreplay");
         await File.WriteAllBytesAsync(_tempReplayFile, await _httpClient.GetByteArrayAsync(file.Url));
+        
+        _encoder = encoder;
 
         // Rendering section
         var psi = new ProcessStartInfo
         {
             FileName = BinaryPath,
-            Arguments = $"--cpu --recreate-game-params --no-progress --extracted-dir {_replayDataPath} {optionalParams} --output {_outputFile} {_tempReplayFile}",
+            Arguments = $"--cpu " +
+                        $"--recreate-game-params " +
+                        $"--no-progress " +
+                        $"--codec {_encoder.ToString().ToLower()} " +
+                        $"--extracted-dir {_replayDataPath} {optionalParams} " +
+                        $"--output {_outputFile} {_tempReplayFile} ",
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
@@ -86,17 +94,17 @@ public class MinimapRenderService : IDisposable
 
             if (e.Data.Contains("No extracted data matches replay build"))
             {
-                RenderStatus = Status.Failed;
-                TotalFrames = null;
-                CurrentFrames = null;
-                FileStream = null;
-                Description = "Unsupported version";
+                _renderStatus = Status.Failed;
+                _totalFrames = null;
+                _currentFrames = null;
+                _fileStream = null;
+                _description = "Unsupported version";
                 
                 StatusUpdated?.Invoke(this, new StatusEventArgs
                 {
                     Fields = GetFields(),
                     Color = EmbedCreator.GetColor(EmbedCreator.StatusColor.Red),
-                    Description = Description
+                    Description = _description
                 });
                 
                 return;
@@ -109,31 +117,31 @@ public class MinimapRenderService : IDisposable
             if (playerMatch.Success)
             {
                 var playerName = playerMatch.Groups["name"].Value;
-                Player = playerName;
+                _player = playerName;
             }
             
-            if (RenderStatus == Status.Preparing && filteredString.Contains("Rendering"))
+            if (_renderStatus == Status.Preparing && filteredString.Contains("Rendering"))
             {
-                RenderStatus = Status.Encoding;
+                _renderStatus = Status.Encoding;
             }
-            else if (RenderStatus == Status.Encoding && filteredString.Contains("stage=Encoding"))
+            else if (_renderStatus == Status.Encoding && filteredString.Contains("stage=Encoding"))
             {
                 var match = Regex.Match(filteredString, TotalFramesPattern);
                 var totalFrames = match.Groups["total"].Value;
-                TotalFrames = int.Parse(totalFrames);
+                _totalFrames = int.Parse(totalFrames);
                 
                 match = Regex.Match(filteredString, CurrentFramesPattern);
                 var currentFramesCount = int.Parse(match.Groups["frame"].Value);
-                CurrentFrames = currentFramesCount;
+                _currentFrames = currentFramesCount;
             }
-            else if (RenderStatus != Status.Muxing && filteredString.Contains("stage=Muxing"))
+            else if (_renderStatus != Status.Muxing && filteredString.Contains("stage=Muxing"))
             {
-                CurrentFrames = TotalFrames;
-                RenderStatus = Status.Muxing;
+                _currentFrames = _totalFrames;
+                _renderStatus = Status.Muxing;
             }
-            else if (RenderStatus != Status.Completed && filteredString.Contains("INFO Done"))
+            else if (_renderStatus != Status.Completed && filteredString.Contains("INFO Done"))
             {
-                RenderStatus = Status.Completed;
+                _renderStatus = Status.Completed;
             }
         };
 
@@ -151,42 +159,42 @@ public class MinimapRenderService : IDisposable
             await Task.Delay(TimeSpan.FromSeconds(1));
         }
 
-        if (RenderStatus == Status.Failed)
+        if (_renderStatus == Status.Failed)
         {
             return;
         }
 
         await Task.Delay(TimeSpan.FromSeconds(1));
 
-        TotalFrames = null;
-        CurrentFrames = null;
+        _totalFrames = null;
+        _currentFrames = null;
         
         if (!File.Exists(_outputFile))
         {
-            RenderStatus = Status.Failed;
-            Description = "Internal Error";
+            _renderStatus = Status.Failed;
+            _description = "Internal Error";
         }
         else
         {
             var outFile = new FileStream(_outputFile, FileMode.Open);
             if (outFile.Length > 25 * 1024 * 1024)
             {
-                RenderStatus = Status.Failed;
-                Description = "Replay size is too large >_>";
+                _renderStatus = Status.Failed;
+                _description = "Replay size is too large >_>";
             }
             else
             {
-                RenderStatus = Status.Completed;
-                FileStream = outFile;
+                _renderStatus = Status.Completed;
+                _fileStream = outFile;
             }
         }
         
         StatusUpdated?.Invoke(this, new StatusEventArgs
         {
             Fields = GetFields(),
-            Color = EmbedCreator.GetColor(RenderStatus == Status.Completed ? EmbedCreator.StatusColor.Green : EmbedCreator.StatusColor.Red),
-            Description = Description,
-            FileStream = FileStream,
+            Color = EmbedCreator.GetColor(_renderStatus == Status.Completed ? EmbedCreator.StatusColor.Green : EmbedCreator.StatusColor.Red),
+            Description = _description,
+            FileStream = _fileStream,
         });
     }
     
@@ -215,17 +223,18 @@ public class MinimapRenderService : IDisposable
     private List<EmbedFieldProperties> GetFields()
     {
         List<EmbedFieldProperties> list = [
-            new EmbedFieldProperties().WithName("Status").WithValue(RenderStatus.ToString()).WithInline()
+            new EmbedFieldProperties().WithName("Status").WithValue(_renderStatus.ToString()).WithInline(),
+            new EmbedFieldProperties().WithName("Encoder").WithValue(_encoder.ToString()).WithInline()
         ];
-        
-        if (!string.IsNullOrEmpty(Player))
-        {
-            list.Add(new EmbedFieldProperties().WithName("Player").WithValue(Player).WithInline());
-        }
 
-        if (TotalFrames is not null && CurrentFrames is not null)
+        if (_totalFrames is not null && _currentFrames is not null)
         {
-            list.Add(new EmbedFieldProperties().WithName("Progress").WithValue($"{CurrentFrames} / {TotalFrames}"));
+            list.Add(new EmbedFieldProperties().WithName("Progress").WithValue($"{_currentFrames} / {_totalFrames}").WithInline());
+        }
+        
+        if (!string.IsNullOrEmpty(_player))
+        {
+            list.Add(new EmbedFieldProperties().WithName("Player").WithValue(_player));
         }
         
         return list;
@@ -235,11 +244,18 @@ public class MinimapRenderService : IDisposable
     {
         public required List<EmbedFieldProperties> Fields { get; init; }
         public required Color Color { get; init; }
-        public string Description { get; set; } = string.Empty;
-        public FileStream? FileStream { get; set; }
+        public string Description { get; init; } = string.Empty;
+        public FileStream? FileStream { get; init; }
     }
 
-    public enum Status
+    public enum Encoder
+    {
+        // ReSharper disable InconsistentNaming
+        AV1,
+        H264
+    }
+    
+    private enum Status
     {
         Preparing,
         Encoding,

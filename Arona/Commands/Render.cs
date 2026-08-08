@@ -13,6 +13,8 @@ public class RenderCommand(MinimapRenderService renderer, EmbedCreator embedCrea
     public async Task HandleCommandAsync(
         Attachment replayFile,
         
+        MinimapRenderService.Encoder encoder,
+        
         [SlashCommandParameter(Name = "show_ship_config", Description = "Show ship config range circles (detection, main battery, secondary, etc.)")]
         bool showShipConfig = false,
         
@@ -98,7 +100,7 @@ public class RenderCommand(MinimapRenderService renderer, EmbedCreator embedCrea
             optionalParams += "--include-pre-battle ";
         }
         
-        await renderer.Render(replayFile, optionalParams);
+        await renderer.Render(replayFile, encoder, optionalParams);
         
         await Task.Delay(TimeSpan.FromSeconds(10));
     }

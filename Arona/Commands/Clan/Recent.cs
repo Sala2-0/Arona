@@ -25,6 +25,9 @@ public partial class ClanCommands
     {
         await RespondAsync(InteractionCallback.DeferredMessage());
         await Task.Delay(TimeSpan.FromSeconds(1));
+        
+        var today = DateOnly.FromDateTime(DateTime.UtcNow);
+        var clanData = clanDataRepo.Get(metadata.Id);
 
         try
         {
@@ -33,9 +36,6 @@ public partial class ClanCommands
             var globalRank = await GetClanLeaderboardPositionAsync(metadata.Id);
             var regionRank = await GetClanLeaderboardPositionAsync(metadata.Id, metadata.Region);
 
-            var today = DateOnly.FromDateTime(DateTime.UtcNow);
-            var clanData = clanDataRepo.Get(metadata.Id);
-            
             var clan = newClanData.ClanView.Clan;
             var clanFullName = $"[{clan.Tag.DisableMarkdown()}] {clan.Name.DisableMarkdown()}";
             var wowsLadder = newClanData.ClanView.WowsLadder;
@@ -59,7 +59,7 @@ public partial class ClanCommands
                     SuccessFactor: successFactor
                 );
             
-                clanDataRepo.Upsert(clanData);
+                // Upsert happens in finally block
             
                 await NotInDatabaseAsync(clanFullName);
                 return;
@@ -136,6 +136,14 @@ public partial class ClanCommands
         {
             var errorEmbed = await embedCreator.CreateErrorEmbed(e);
             await ModifyResponseAsync(options => options.Embeds = [errorEmbed]);
+        }
+        finally
+        {
+            if (clanData is not null)
+            {
+                clanData.LastPolledAt = today.ToInvariantCultureDateString();
+                clanDataRepo.Upsert(clanData);
+            }
         }
     }
 

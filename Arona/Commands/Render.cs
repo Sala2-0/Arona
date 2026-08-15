@@ -59,23 +59,47 @@ public class RenderCommand(MinimapRenderService renderer, EmbedCreator embedCrea
             statusEmbed.WithColor(args.Color)
                 .WithDescription(args.Description)
                 .WithFields(args.Fields);
-            
-            await ModifyResponseAsync(options =>
-            {
-                options.AddEmbeds(statusEmbed);
 
-                if (args.FileStream is null)
+            try
+            {
+                await ModifyResponseAsync(options =>
                 {
-                    return;
-                }
-                
-                args.FileStream.Position = 0;
-                options.AddAttachments(new AttachmentProperties($"{fileName}.mp4", args.FileStream));
-            });
+                    options.AddEmbeds(statusEmbed);
 
-            if (args.FileStream is not null)
+                    if (args.FileStream is null)
+                    {
+                        return;
+                    }
+
+                    args.FileStream.Position = 0;
+                    options.AddAttachments(new AttachmentProperties($"{fileName}.mp4", args.FileStream));
+                });
+            }
+            catch (RestException e) when ((int)e.StatusCode >= 500)
             {
-                await args.FileStream.DisposeAsync();
+                Console.WriteLine("[API Unavailable]: " + e.StatusCode);
+                Console.WriteLine(e.Message);
+
+                if (args.FileStream is not null)
+                {
+                    SendDelayedError("Discord API went down! Caused me to not be able to send the replay file... >.<");
+                }
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine(e);
+
+                if (args.FileStream is not null)
+                {
+                    SendDelayedError("Error with discord API caused me to not be able to send the replay file... >.<");
+                }
+            }
+            finally
+            {
+                if (args.FileStream is not null)
+                {
+                    await args.FileStream.DisposeAsync();
+                }
             }
         };
 
@@ -103,5 +127,21 @@ public class RenderCommand(MinimapRenderService renderer, EmbedCreator embedCrea
         await renderer.Render(replayFile, encoder, optionalParams);
         
         await Task.Delay(TimeSpan.FromSeconds(10));
+    }
+
+    private void SendDelayedError(string message)
+    {
+        try
+        {
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(TimeSpan.FromSeconds(60));
+                await FollowupAsync(message);
+            });
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine("Failed to send error information to user: " + e.Message);
+        }
     }
 }
